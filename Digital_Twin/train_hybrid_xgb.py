@@ -1,531 +1,204 @@
 import pandas as pd
 import numpy as np
 import joblib
-import networkx as nx
-import matplotlib.pyplot as plt
 
-from sklearn.preprocessing import LabelEncoder
+
 from sklearn.model_selection import train_test_split
-
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.ensemble import IsolationForest
 from sklearn.metrics import (
+    accuracy_score,
+    classification_report,
     confusion_matrix,
     ConfusionMatrixDisplay,
-    classification_report,
-    accuracy_score,
-    precision_score,
-    recall_score,
-    f1_score
+    roc_curve,
+    auc
+)
+from sklearn.model_selection import cross_val_score
+from sklearn.model_selection import learning_curve
+
+import matplotlib.pyplot as plt
+
+from xgboost import XGBClassifier
+
+# Load dataset
+df = pd.read_parquet(
+    r"Digital_Twin/dataset/UNSW_NB15_testing-set.parquet"
 )
 
-# =====================================================
-# LOAD MODELS
-# =====================================================
-
-# -------------------------
-# UNSW
-# -------------------------
-
-unsw_model = joblib.load(
-    "unsw_model_hybrid.pkl"
-)
-
-unsw_scaler = joblib.load(
-    "unsw_scaler_hybrid.pkl"
-)
-
-unsw_iforest = joblib.load(
-    "isolation_forest.pkl"
-)
-
-# -------------------------
-# CICIDS
-# -------------------------
-
-cicids_model = joblib.load(
-    "cicids_model.pkl"
-)
-
-cicids_scaler = joblib.load(
-    "cicids_scaler.pkl"
-)
-
-cicids_iforest = joblib.load(
-    "cicids_iforest.pkl"
-)
-
-# -------------------------
-# NSL-KDD
-# -------------------------
-
-nsl_model = joblib.load(
-    "nslkdd_model.pkl"
-)
-
-nsl_scaler = joblib.load(
-    "nslkdd_scaler.pkl"
-)
-
-nsl_iforest = joblib.load(
-    "nslkdd_iforest.pkl"
-)
-
-print("\nAll Models Loaded Successfully")
-
-# =====================================================
-# DIGITAL TWIN GRAPH
-# =====================================================
-
-def draw_digital_twin(attacked_nodes):
-
-    G = nx.Graph()
-
-    nodes = [
-        "IoT_1",
-        "IoT_2",
-        "Router",
-        "Firewall",
-        "Server",
-        "Database",
-        "Client"
-    ]
-
-    G.add_nodes_from(nodes)
-
-    edges = [
-        ("IoT_1","Router"),
-        ("IoT_2","Router"),
-        ("Router","Firewall"),
-        ("Firewall","Server"),
-        ("Server","Database"),
-        ("Client","Firewall")
-    ]
-
-    G.add_edges_from(edges)
-
-    colors = []
-
-    for node in G.nodes():
-
-        if node in attacked_nodes:
-            colors.append("red")
-
-        else:
-            colors.append("green")
-
-    plt.figure(figsize=(10,7))
-
-    pos = nx.spring_layout(
-        G,
-        seed=42
-    )
-
-    nx.draw(
-        G,
-        pos,
-        with_labels=True,
-        node_color=colors,
-        node_size=3000,
-        font_weight="bold"
-    )
-
-    plt.title(
-        "Integrated Hybrid IDS Digital Twin"
-    )
-
-    plt.savefig(
-        "integrated_digital_twin.png"
-    )
-
-    plt.show()
-
-# =====================================================
-# UNSW TESTING
-# =====================================================
-
-print("\n==============================")
-print("UNSW TESTING")
-print("==============================")
-
-unsw_df = pd.read_parquet(
-    "Digital_Twin/dataset/UNSW_NB15_testing-set.parquet"
-)
-
-X_unsw = unsw_df.drop(
-    columns=["label", "attack_cat"]
-)
-
-y_unsw = unsw_df["label"]
+# Features and labels
+X = df.drop(columns=["label", "attack_cat"])
+y = df["label"]
 
 # Encode categorical columns
 for col in ["proto", "service", "state"]:
-
     le = LabelEncoder()
+    X[col] = le.fit_transform(X[col].astype(str))
 
-    X_unsw[col] = le.fit_transform(
-        X_unsw[col].astype(str)
-    )
-
-# SAME TRAIN TEST SPLIT
-X_train_unsw, X_test_unsw, y_train_unsw, y_test_unsw = train_test_split(
-    X_unsw,
-    y_unsw,
+# Train-Test Split
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
     test_size=0.2,
     random_state=42,
-    stratify=y_unsw
+    stratify=y
 )
 
-# SAME SCALING
-X_test_unsw_scaled = unsw_scaler.transform(
-    X_test_unsw
-)
+# Scaling
+scaler = StandardScaler()
 
-# SAME ISOLATION FOREST SCORE
-unsw_test_score = unsw_iforest.decision_function(
-    X_test_unsw_scaled
-)
+X_train_scaled = scaler.fit_transform(X_train)
+X_test_scaled = scaler.transform(X_test)
 
-unsw_test_flag = (
-    unsw_test_score < 0
-).astype(int)
-
-# SAME HYBRID FEATURES
-X_test_unsw_hybrid = np.column_stack(
-    (
-        X_test_unsw_scaled,
-        unsw_test_score,
-        unsw_test_flag
-    )
-)
-
-# SAME PREDICTION
-unsw_pred = unsw_model.predict(
-    X_test_unsw_hybrid
-)
-
-# SAME TESTING ACCURACY
-unsw_acc = accuracy_score(
-    y_test_unsw,
-    unsw_pred
-)
-
-print(
-    "\nUNSW Testing Accuracy:",
-    round(unsw_acc * 100, 2),
-    "%"
-)
-# =====================================================
-# CICIDS TESTING
-# =====================================================
-
-print("\n==============================")
-print("CICIDS TESTING")
-print("==============================")
-
-cicids_df = pd.read_csv(
-    "Digital_Twin/dataset/CICIDS.csv"
-)
-
-cicids_df.columns = (
-    cicids_df.columns.str.strip()
-)
-
-label_encoder = LabelEncoder()
-
-cicids_df["Label"] = label_encoder.fit_transform(
-    cicids_df["Label"]
-)
-
-X_cicids = cicids_df.drop(
-    "Label",
-    axis=1
-)
-
-y_cicids = cicids_df["Label"]
-
-X_cicids.replace(
-    [np.inf, -np.inf],
-    np.nan,
-    inplace=True
-)
-
-X_cicids.fillna(
-    0,
-    inplace=True
-)
-
-# SAME SPLIT AS TRAIN FILE
-
-X_train_cicids, X_test_cicids, y_train_cicids, y_test_cicids = train_test_split(
-    X_cicids,
-    y_cicids,
-    test_size=0.2,
+# Isolation Forest
+iso = IsolationForest(
+    n_estimators=200,
+    contamination=0.1,
     random_state=42
 )
 
-# Scaling
+iso.fit(X_train_scaled)
 
-X_test_cicids_scaled = cicids_scaler.transform(
-    X_test_cicids
-)
+# Anomaly score
+train_score = iso.decision_function(X_train_scaled)
+test_score = iso.decision_function(X_test_scaled)
 
-# Isolation Forest Scores
 
-test_score_cicids = cicids_iforest.decision_function(
-    X_test_cicids_scaled
-)
+Q1 = np.percentile(train_score, 25)
+Q3 = np.percentile(train_score, 75)
 
-# Hybrid Features
+QD = (Q3 - Q1) / 2
 
-X_test_cicids_hybrid = np.column_stack(
+k = 1.5
+
+dynamic_threshold = Q1 - (k * QD)
+
+print("\nQ1 :", Q1)
+print("Q3 :", Q3)
+print("Quartile Deviation :", QD)
+print("Dynamic Threshold :", dynamic_threshold)
+
+anomaly_flag_train = (
+    train_score < dynamic_threshold
+).astype(int)
+
+anomaly_flag_test = (
+    test_score < dynamic_threshold
+).astype(int)
+
+
+# Hybrid features
+X_train_hybrid = np.column_stack(
     (
-        X_test_cicids_scaled,
-        test_score_cicids
+        X_train_scaled,
+        train_score,
+        anomaly_flag_train
     )
 )
 
-# Prediction
-
-cicids_pred = cicids_model.predict(
-    X_test_cicids_hybrid
-)
-
-# Accuracy
-
-cicids_acc = accuracy_score(
-    y_test_cicids,
-    cicids_pred
-)
-
-print(
-    "\nCICIDS Testing Accuracy:",
-    round(cicids_acc * 100, 2),
-    "%"
-)
-
-# =====================================================
-# NSL-KDD TESTING
-# =====================================================
-
-print("\n==============================")
-print("NSL-KDD TESTING")
-print("==============================")
-
-column_names = [
-'duration','protocol_type','service','flag',
-'src_bytes','dst_bytes','land',
-'wrong_fragment','urgent','hot',
-'num_failed_logins','logged_in',
-'num_compromised','root_shell',
-'su_attempted','num_root',
-'num_file_creations','num_shells',
-'num_access_files','num_outbound_cmds',
-'is_host_login','is_guest_login',
-'count','srv_count','serror_rate',
-'srv_serror_rate','rerror_rate',
-'srv_rerror_rate','same_srv_rate',
-'diff_srv_rate','srv_diff_host_rate',
-'dst_host_count','dst_host_srv_count',
-'dst_host_same_srv_rate',
-'dst_host_diff_srv_rate',
-'dst_host_same_src_port_rate',
-'dst_host_srv_diff_host_rate',
-'dst_host_serror_rate',
-'dst_host_srv_serror_rate',
-'dst_host_rerror_rate',
-'dst_host_srv_rerror_rate',
-'label','difficulty'
-]
-
-train_df = pd.read_csv(
-    "Digital_Twin/dataset/KDDTrain+.txt",
-    names=column_names
-)
-
-test_df = pd.read_csv(
-    "Digital_Twin/dataset/KDDTest+.txt",
-    names=column_names
-)
-
-nsl_df = pd.concat(
-    [train_df, test_df],
-    ignore_index=True
-)
-
-# Binary Labels
-
-nsl_df["label"] = nsl_df["label"].apply(
-    lambda x: 0 if x == "normal" else 1
-)
-
-# Encode categorical columns
-
-for col in [
-    "protocol_type",
-    "service",
-    "flag"
-]:
-
-    le = LabelEncoder()
-
-    nsl_df[col] = le.fit_transform(
-        nsl_df[col].astype(str)
+X_test_hybrid = np.column_stack(
+    (
+        X_test_scaled,
+        test_score,
+        anomaly_flag_test
     )
-
-X_nsl = nsl_df.drop(
-    columns=["label", "difficulty"]
 )
 
-y_nsl = nsl_df["label"]
-
-# SAME SPLIT AS TRAIN FILE
-
-X_train_nsl, X_test_nsl, y_train_nsl, y_test_nsl = train_test_split(
-    X_nsl,
-    y_nsl,
-    test_size=0.2,
+# XGBoost
+model = XGBClassifier(
+    n_estimators=500,
+    max_depth=10,
+    learning_rate=0.05,
+    subsample=0.8,
+    colsample_bytree=0.8,
     random_state=42,
-    stratify=y_nsl
+    eval_metric="logloss"
 )
 
-# Scaling
+model.fit(X_train_hybrid, y_train)
 
-X_test_nsl_scaled = nsl_scaler.transform(
-    X_test_nsl
+cv_scores = cross_val_score(
+    model,
+    X_train_hybrid,
+    y_train,
+    cv=5,
+    scoring="accuracy"
 )
 
-# Isolation Forest Scores
+print("\nCross Validation Scores:")
+print(cv_scores)
 
-test_score_nsl = nsl_iforest.decision_function(
-    X_test_nsl_scaled
+print("\nMean CV Accuracy:",
+      round(cv_scores.mean()*100,2), "%")
+
+print("CV Standard Deviation:",
+      round(cv_scores.std()*100,2), "%")
+
+plt.figure(figsize=(7,5))
+
+plt.plot(
+    range(1,6),
+    cv_scores * 100,
+    marker='o'
 )
 
-# Hybrid Features
+plt.xlabel("Fold")
+plt.ylabel("Accuracy (%)")
+plt.title("5-Fold Cross Validation")
 
-X_test_nsl_hybrid = np.column_stack(
-    (
-        X_test_nsl_scaled,
-        test_score_nsl
-    )
+plt.grid(True)
+
+plt.savefig("cross_validation.png")
+plt.show()
+
+train_sizes, train_scores, val_scores = learning_curve(
+    model,
+    X_train_hybrid,
+    y_train,
+    cv=5,
+    scoring="accuracy",
+    train_sizes=np.linspace(0.1, 1.0, 10),
+    n_jobs=-1
 )
+
+train_mean = np.mean(train_scores, axis=1)
+val_mean = np.mean(val_scores, axis=1)
+
+plt.figure(figsize=(8,6))
+
+plt.plot(
+    train_sizes,
+    train_mean * 100,
+    marker='o',
+    label='Training Accuracy'
+)
+
+plt.plot(
+    train_sizes,
+    val_mean * 100,
+    marker='s',
+    label='Validation Accuracy'
+)
+
+plt.xlabel("Training Samples")
+plt.ylabel("Accuracy (%)")
+plt.title("Learning Curve")
+
+plt.legend()
+plt.grid(True)
+
+plt.savefig("learning_curve.png")
+plt.show()
+
+# Training Accuracy
+train_pred = model.predict(X_train_hybrid)
+train_acc = accuracy_score(y_train, train_pred)
+
 
 # Prediction
+pred = model.predict(X_test_hybrid)
 
-nsl_pred = nsl_model.predict(
-    X_test_nsl_hybrid
-)
-
-# Accuracy
-
-nsl_acc = accuracy_score(
-    y_test_nsl,
-    nsl_pred
-)
-
-print(
-    "\nNSL-KDD Testing Accuracy:",
-    round(nsl_acc * 100, 2),
-    "%"
-)
-
-# =====================================================
-# INTEGRATED HYBRID IDS
-# =====================================================
-
-print("\n==============================")
-print("INTEGRATED HYBRID IDS")
-print("==============================")
-
-# Combine ALL testing labels
-
-y_true = np.concatenate([
-    y_test_unsw.values,
-    y_test_cicids.values,
-    y_test_nsl.values
-])
-
-# Combine ALL predictions
-
-y_pred = np.concatenate([
-    unsw_pred,
-    cicids_pred,
-    nsl_pred
-])
-
-# =====================================================
-# METRICS
-# =====================================================
-
-integrated_acc = accuracy_score(
-    y_true,
-    y_pred
-)
-
-integrated_precision = precision_score(
-    y_true,
-    y_pred,
-    average='weighted'
-)
-
-integrated_recall = recall_score(
-    y_true,
-    y_pred,
-    average='weighted'
-)
-
-integrated_f1 = f1_score(
-    y_true,
-    y_pred,
-    average='weighted'
-)
-
-print(
-    "\nIntegrated Accuracy:",
-    round(integrated_acc * 100, 2),
-    "%"
-)
-
-print(
-    "\nIntegrated Precision:",
-    round(integrated_precision * 100, 2),
-    "%"
-)
-
-print(
-    "Integrated Recall:",
-    round(integrated_recall * 100, 2),
-    "%"
-)
-
-print(
-    "Integrated F1-Score:",
-    round(integrated_f1 * 100, 2),
-    "%"
-)
-
-# =====================================================
-# CLASSIFICATION REPORT
-# =====================================================
-
-print("\n==============================")
-print("INTEGRATED CLASSIFICATION REPORT")
-print("==============================")
-
-print(
-    classification_report(
-        y_true,
-        y_pred,
-        target_names=["Normal", "Attack"]
-    )
-)
-
-# =====================================================
-# CONFUSION MATRIX
-# =====================================================
-
-cm = confusion_matrix(
-    y_true,
-    y_pred
-)
+cm = confusion_matrix(y_test, pred)
 
 disp = ConfusionMatrixDisplay(
     confusion_matrix=cm,
@@ -534,24 +207,165 @@ disp = ConfusionMatrixDisplay(
 
 disp.plot()
 
-plt.title(
-    "Integrated Hybrid IDS Confusion Matrix"
-)
-
-plt.savefig(
-    "integrated_confusion_matrix.png"
-)
-
+plt.title("Confusion Matrix")
+plt.savefig("confusion_matrix.png")
 plt.show()
 
-# =====================================================
-# DIGITAL TWIN GRAPH
-# =====================================================
 
-draw_digital_twin(
-    ["IoT_2", "Server"]
-)
+y_prob = model.predict_proba(X_test_hybrid)[:, 1]
+
+fpr, tpr, thresholds = roc_curve(y_test, y_prob)
+
+roc_auc = auc(fpr, tpr)
+
+plt.figure(figsize=(8,6))
+plt.plot(fpr, tpr, label=f"AUC = {roc_auc:.4f}")
+plt.plot([0,1], [0,1], linestyle="--")
+
+plt.xlabel("False Positive Rate")
+plt.ylabel("True Positive Rate")
+plt.title("ROC Curve")
+plt.legend()
+
+plt.savefig("roc_curve.png")
+plt.show()
+
+
+# Accuracy
+acc = accuracy_score(y_test, pred)
+
+print("\nTraining Accuracy:",
+      round(train_acc * 100, 2), "%")
+
+print("Testing Accuracy:",
+      round(acc * 100, 2), "%")
+
+gap = train_acc - acc
 
 print(
-    "\nIntegrated Hybrid IDS Execution Completed"
+    "Generalization Gap:",
+    round(gap * 100, 2),
+    "%"
 )
+
+print("\nClassification Report:\n")
+print(classification_report(y_test, pred))
+
+plt.figure(figsize=(6,4))
+
+plt.bar(
+    ["Training", "Testing"],
+    [train_acc * 100, acc * 100]
+)
+
+plt.ylabel("Accuracy (%)")
+plt.title("Overfitting Check")
+
+plt.savefig("overfitting_check.png")
+plt.show()
+
+# Feature Importance Graph
+
+importance = model.feature_importances_
+
+feature_names = list(X.columns)
+feature_names.append("IsolationForest_Score")
+feature_names.append("QD_Anomaly_Flag")
+
+# Safety check
+while len(feature_names) < len(importance):
+    feature_names.append(f"Extra_Feature_{len(feature_names)}")
+
+plt.figure(figsize=(15,6))
+
+plt.bar(feature_names, importance)
+
+plt.xticks(rotation=90)
+
+plt.xlabel("Features")
+plt.ylabel("Importance")
+plt.title("Hybrid IDS Feature Importance")
+
+plt.tight_layout()
+
+plt.savefig("feature_importance_named.png")
+plt.show()
+
+
+# Save model
+joblib.dump(model, "unsw_model_hybrid.pkl")
+joblib.dump(scaler, "unsw_scaler_hybrid.pkl")
+joblib.dump(iso, "isolation_forest.pkl")
+
+print("\nHybrid IDS Model Saved Successfully")
+
+import networkx as nx
+
+# -----------------------------
+# DIGITAL TWIN NODE GRAPH
+# -----------------------------
+
+G = nx.Graph()
+
+# Create nodes
+nodes = [
+    "IoT_Device_1",
+    "IoT_Device_2",
+    "Server",
+    "Firewall",
+    "Router",
+    "Database",
+    "Client_PC"
+]
+
+G.add_nodes_from(nodes)
+
+# Create connections
+edges = [
+    ("IoT_Device_1", "Router"),
+    ("IoT_Device_2", "Router"),
+    ("Router", "Firewall"),
+    ("Firewall", "Server"),
+    ("Server", "Database"),
+    ("Client_PC", "Firewall")
+]
+
+G.add_edges_from(edges)
+
+# Example attacked nodes
+attacked_nodes = [
+    "IoT_Device_2",
+    "Server"
+]
+
+# Node colors
+node_colors = []
+
+for node in G.nodes():
+
+    if node in attacked_nodes:
+        node_colors.append("red")
+
+    else:
+        node_colors.append("green")
+
+# Draw graph
+plt.figure(figsize=(10,7))
+
+pos = nx.spring_layout(G, seed=42)
+
+nx.draw(
+    G,
+    pos,
+    with_labels=True,
+    node_color=node_colors,
+    node_size=3000,
+    font_size=10,
+    font_weight="bold"
+)
+
+plt.title("Digital Twin Network Graph")
+
+plt.savefig("digital_twin_node_graph.png")
+
+plt.show() 
